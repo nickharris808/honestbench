@@ -43,6 +43,35 @@ def run_selftest() -> int:
         else:
             print("  merkle   detects a single tampered byte            OK")
 
+    # ---- merkle: must detect a file ADDED after the manifest was built -------------------
+    #
+    # This control did not exist until 2026-08-01, and its absence is why the defect it now
+    # covers survived. The two controls above cover CHANGE and (in the tests) DELETE; nothing
+    # anywhere covered ADD, and `verify` was structurally incapable of seeing it — it iterated
+    # the manifest, so a path the manifest does not name was never opened. A primitive whose
+    # entire premise is "your check never looked at the evidence" shipped with a check that
+    # never looked at the directory.
+    with tempfile.TemporaryDirectory() as td:
+        _mk_tree(td)
+        man = build_manifest(td)
+        with open(os.path.join(td, "results", "extra.json"), "w") as fh:
+            fh.write('{"snuck_in": true}\n')
+        rep = verify(man, td, include=None)
+        if rep["ok"] or "results/extra.json" not in rep["unsealed"]:
+            print("  merkle   FAIL: did not detect an UNSEALED added file"); ok = False
+        elif rep["recomputed_root"] == man["root_hash"]:
+            print("  merkle   FAIL: root unchanged by an unsealed file"); ok = False
+        else:
+            print("  merkle   detects a file added after the manifest    OK")
+        # De-vacuuming control: scoped verify must stay QUIET on the honest tree, or the
+        # check above is satisfied by anything that always reports unsealed.
+        with tempfile.TemporaryDirectory() as td2:
+            _mk_tree(td2)
+            if not verify(build_manifest(td2), td2, include=None)["ok"]:
+                print("  merkle   FAIL: scoped verify fires on a pristine tree"); ok = False
+            else:
+                print("  merkle   scoped verify quiet on a pristine tree    OK")
+
     # ---- registry: must detect prose drifting from the artifact -------------------------
     with tempfile.TemporaryDirectory() as td:
         _mk_tree(td)

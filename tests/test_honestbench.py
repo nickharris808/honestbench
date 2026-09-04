@@ -65,6 +65,255 @@ def test_manifest_detects_deletion():
         assert "README.md" in rep["missing"]
 
 
+def test_manifest_detects_a_file_added_after_the_build():
+    """THE GATE for unsealed-by-omission (fixed 2026-08-01).
+
+    `verify` iterated `manifest["artifacts"]`, so a path the manifest does not name was never
+    opened and could not be reported. It caught a byte you CHANGE and a file you DELETE, and was
+    blind to a file you ADD — in the package whose premise is that a check which never looked at
+    its evidence reports success.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man = build_manifest(td)
+        open(os.path.join(td, "results", "snuck_in.json"), "w").write('{"x":1}\n')
+        rep = verify(man, td, include=None)
+        assert rep["omission_checked"] is True
+        assert "results/snuck_in.json" in rep["unsealed"], (
+            "an unattested file in an attested directory was not reported")
+        assert rep["ok"] is False, "verify reported INTACT for a directory with an unsealed file"
+
+
+def test_an_unsealed_file_moves_the_recomputed_root():
+    """A consumer who compares ROOTS rather than the ok flag must also see it."""
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man = build_manifest(td)
+        open(os.path.join(td, "results", "snuck_in.json"), "w").write('{"x":1}\n')
+        rep = verify(man, td, include=None)
+        assert rep["recomputed_root"] != man["root_hash"], (
+            "the recomputed root was byte-identical with an unsealed file present, so anyone "
+            "diffing roots still sees a match")
+
+
+def test_the_root_commits_to_the_unsealed_FILE_CONTENT_not_merely_to_its_path():
+    """D7. `{"path": p, "sha256": "UNSEALED"}` — a constant instead of the file's digest — passed
+    all 42 tests and both selftests, because nothing asserted that two DIFFERENT planted files
+    give two different roots. Under that implementation a benign plant and a malicious plant share
+    a root, so the root says "something was added" but commits to nothing about what.
+    """
+    roots = []
+    for body in ('{"benign":1}\n', '{"malicious":"payload"}\n'):
+        with tempfile.TemporaryDirectory() as td:
+            _tree(td)
+            man = build_manifest(td)
+            open(os.path.join(td, "results", "planted.json"), "w").write(body)
+            roots.append(verify(man, td, include=None)["recomputed_root"])
+    assert roots[0] != roots[1], (
+        "two different planted files produced the SAME root, so the root does not commit to the "
+        "content of what was added — only to the fact that something was")
+
+
+def test_a_symlinked_DIRECTORY_planted_in_the_tree_is_reported():
+    """D2. os.walk(followlinks=False) puts a symlink-to-a-directory in `dirs`, so it was neither
+    listed as a file nor descended into. `ln -s /elsewhere/payload planted_dir` planted an entire
+    unattested tree and verify reported INTACT with a byte-identical root — an easier plant than
+    the added file the fix was written for.
+    """
+    with tempfile.TemporaryDirectory() as outside:
+        os.makedirs(os.path.join(outside, "payload"))
+        open(os.path.join(outside, "payload", "evil.json"), "w").write('{"x":1}\n')
+        with tempfile.TemporaryDirectory() as td:
+            _tree(td)
+            man = build_manifest(td)
+            os.symlink(os.path.join(outside, "payload"), os.path.join(td, "planted_dir"))
+            rep = verify(man, td, include=None)
+            assert "planted_dir" in rep["unsealed"], (
+                f"a symlinked directory planted into an attested tree was invisible: {rep}")
+            assert rep["recomputed_root"] != man["root_hash"]
+            assert rep["ok"] is False
+
+
+def test_repointing_a_symlink_is_drift():
+    """A symlink is attested by where it POINTS. Following it would hide a repoint entirely."""
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        os.symlink(os.path.join(td, "results"), os.path.join(td, "link"))
+        man = build_manifest(td)
+        assert verify(man, td, include=None)["ok"] is True, "precondition: honest tree verifies"
+        os.remove(os.path.join(td, "link"))
+        os.symlink(os.path.join(td, "results", "cert.json"), os.path.join(td, "link"))
+        rep = verify(man, td, include=None)
+        assert "link" in rep["changed"], f"repointing a symlink was not reported as drift: {rep}"
+
+
+def test_scoped_verify_is_quiet_on_an_honest_tree():
+    """DE-VACUUMING CONTROL for the two gates above.
+
+    Without it, `unsealed = ["always"]` / `recomputed_root = random()` passes both.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man = build_manifest(td)
+        rep = verify(man, td, include=None)
+        assert rep["unsealed"] == [] and rep["ok"] is True
+        assert rep["recomputed_root"] == man["root_hash"]
+
+
+def test_scope_narrowing_is_honoured_so_out_of_scope_is_not_reported_unsealed():
+    """A file the manifest deliberately EXCLUDED must not be reported as snuck in.
+
+    This is why the check takes the predicate instead of being switched on unconditionally:
+    out-of-scope and newly-added are indistinguishable without it.
+    """
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        pred = (lambda rel: rel.endswith(".json"))
+        man = build_manifest(td, include=pred)
+        rep = verify(man, td, include=pred)
+        assert rep["unsealed"] == [], f"README.md was excluded by scope, not snuck in: {rep}"
+        assert rep["ok"] is True
+
+
+def test_unscoped_verify_reports_that_it_did_not_check_omission():
+    """The back-compatible call must announce its blindness rather than imply coverage."""
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man = build_manifest(td)
+        open(os.path.join(td, "results", "snuck_in.json"), "w").write('{"x":1}\n')
+        rep = verify(man, td)
+        assert rep["omission_checked"] is False, (
+            "verify claimed to have checked omission when it was given no scope to check against")
+
+
+def test_cli_verify_flags_a_planted_file_and_stays_quiet_otherwise(capsys):
+    """The CLI is the surface that printed `RESULT: INTACT`, exit 0, on a directory with an
+    unattested file in it. Both directions, through `main()`, including the exit code.
+
+    Also pins the manifest-in-the-attested-directory case: `honestbench manifest . --out
+    manifest.json` (the README's own worked example) writes the manifest INTO the tree it
+    attests, after the artifact list was computed. Without the resolved-path exclusion in
+    `_scope_excluding_the_manifest`, the omission check reports the manifest itself and the
+    documented workflow exits 1 on an untouched tree — which is exactly what it did when this
+    fix was first written.
+    """
+    from honestbench.cli import main
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man_path = os.path.join(td, "manifest.json")
+        assert main(["manifest", td, "--out", man_path]) == 0
+        capsys.readouterr()
+
+        assert main(["verify", man_path, td]) == 0, (
+            "the documented workflow (manifest written inside the attested directory) must "
+            "verify clean")
+        assert "unsealed ......... 0" in capsys.readouterr().out
+
+        open(os.path.join(td, "results", "planted.json"), "w").write('{"x":1}\n')
+        rc = main(["verify", man_path, td])
+        out = capsys.readouterr().out
+        assert rc == 1, "the CLI returned 0 for a directory containing an unattested file"
+        assert "UNSEALED  results/planted.json" in out
+        assert "TAMPERED OR INCOMPLETE" in out
+
+
+def test_manifest_exclusion_survives_a_symlinked_path_to_the_same_directory(capsys):
+    """D4. The exclusion used `abspath`, which does NOT resolve symlinks.
+
+    `abspath` prepends `os.getcwd()` to a relative argument, and the cwd is already resolved — so
+    the two arguments get resolved inconsistently. On macOS `/tmp` is a symlink to `/private/tmp`,
+    and `cd /tmp/x && honestbench manifest . --out manifest.json` followed by
+    `honestbench verify /tmp/x/manifest.json .` compared `/tmp/x/manifest.json` against
+    `/private/tmp/x`, found no common prefix, excluded nothing, and reported the manifest itself
+    as unsealed on a completely untouched tree.
+
+    A test using pytest's tmp_path cannot reproduce this — tmp_path is already fully resolved, so
+    abspath and realpath agree and the gate silently passes. The first version of this test did
+    exactly that and stayed green against the broken implementation. The asymmetry has to be built
+    on purpose.
+    """
+    from honestbench.cli import main
+    with tempfile.TemporaryDirectory() as base:
+        real = os.path.join(base, "real")
+        os.makedirs(real)
+        _tree(real)
+        link = os.path.join(base, "link")
+        os.symlink(real, link)
+
+        man_path = os.path.join(real, "manifest.json")
+        assert main(["manifest", real, "--out", man_path]) == 0
+        capsys.readouterr()
+
+        # Same directory, named two different ways. Nothing about the tree has changed.
+        rc = main(["verify", os.path.join(link, "manifest.json"), real])
+        out = capsys.readouterr().out
+        assert rc == 0, (
+            f"an untouched tree failed verification because the manifest was reached through a "
+            f"symlinked path — the exclusion is comparing unresolved paths:\n{out}")
+        assert "unsealed ......... 0" in out
+
+
+def test_a_decoy_sharing_the_manifests_FILENAME_elsewhere_is_still_reported(capsys):
+    """The exclusion must be by RESOLVED PATH, not by filename.
+
+    The first version of this test put the decoy at a DIFFERENT name in the root, which a
+    name-based exclusion reports anyway — so the test passed against a deliberately broken
+    (basename-comparing) implementation and was not a gate at all. The hole a name-based
+    exclusion actually opens is a file with the SAME filename at a different path: plant
+    `results/manifest.json` under a manifest at `manifest.json` and `os.path.basename` matches,
+    so the planted file is silently excluded from the scope and never reported.
+    """
+    from honestbench.cli import main
+    with tempfile.TemporaryDirectory() as td:
+        _tree(td)
+        man_path = os.path.join(td, "manifest.json")
+        assert main(["manifest", td, "--out", man_path]) == 0
+        open(os.path.join(td, "results", "manifest.json"), "w").write('{"decoy": true}\n')
+        capsys.readouterr()
+        rc = main(["verify", man_path, td])
+        out = capsys.readouterr().out
+        assert rc == 1 and "UNSEALED  results/manifest.json" in out, (
+            f"a decoy sharing the manifest's filename slipped through the exclusion:\n{out}")
+
+
+def test_the_readme_tamper_transcript_is_what_the_commands_actually_print(capsys):
+    """D9. The README's third console block was SPLICED from a different tree.
+
+    It showed `changed: 0` and root `4065a343…` — the state of a tree where the tamper from the
+    previous step had been undone. Run in sequence, as the README presents them, the commands
+    print `changed: 1` and root `0907b383…`. Every root hash in that block is a real sha256 of a
+    real file set, which is exactly what makes a spliced transcript hard to catch by eye.
+
+    This runs the block's commands in order and asserts each printed report appears VERBATIM in
+    README.md, so the transcript cannot drift from the code again.
+    """
+    from honestbench.cli import main
+    readme = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                               "README.md"), encoding="utf-8").read()
+    with tempfile.TemporaryDirectory() as td:
+        os.makedirs(os.path.join(td, "results"))
+        open(os.path.join(td, "results", "cert.json"), "w").write('{"n_cases": 40, "reused": 40}\n')
+        open(os.path.join(td, "README.md"), "w").write("The harness reused in 40 of 40 cases.\n")
+        man = os.path.join(td, "manifest.json")
+        main(["manifest", td, "--out", man])
+        capsys.readouterr()
+
+        steps = []
+        for mutate in (lambda: None,
+                       lambda: open(os.path.join(td, "results", "cert.json"), "a").write(" "),
+                       lambda: open(os.path.join(td, "results", "planted.json"), "w").write("{}\n")):
+            mutate()
+            main(["verify", man, td])
+            steps.append(capsys.readouterr().out)
+
+    for i, block in enumerate(steps):
+        # Drop the absolute-path-free report body; every line is deterministic.
+        for line in block.splitlines():
+            assert line in readme, (
+                f"README.md does not contain this line from verify report #{i + 1}, so the "
+                f"published transcript is not what the code prints:\n  {line!r}")
+
+
 def test_root_is_order_independent():
     a = [{"path": "b", "sha256": "2"}, {"path": "a", "sha256": "1"}]
     b = [{"path": "a", "sha256": "1"}, {"path": "b", "sha256": "2"}]

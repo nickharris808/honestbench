@@ -2,6 +2,7 @@
 
 **Your CI is green. Delete the evidence it checks — is it still green?**
 
+[![tests](https://github.com/nickharris808/honestbench/actions/workflows/tests.yml/badge.svg)](https://github.com/nickharris808/honestbench/actions/workflows/tests.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Python](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/)
 [![Dependencies](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](pyproject.toml)
@@ -16,6 +17,8 @@ pip install "git+https://github.com/nickharris808/honestbench@v0.2.0"
 ```
 
 `pip install honestbench` is the intended command once the name is published. **It 404s today**, which is why it is not the first step above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
+
+> **`v0.2.0` predates the unsealed-by-omission fix.** The tag above is the newest one that exists, and its `verify` cannot detect a file ADDED to an attested directory — it reports `RESULT: INTACT`, exit 0, with an unattested file present. The fix is `0.3.0`, which is in this repository but **not yet tagged or released**, so there is no install command for it yet and the pinned command above still installs the code with the defect. This note stays until the tag is cut. See [CHANGELOG.md](CHANGELOG.md).
 
 ## Why this exists
 
@@ -42,6 +45,8 @@ pip install "git+https://github.com/nickharris808/honestbench@v0.2.0"
 ```
 
 `pip install honestbench` is the intended command once the name is published. **It 404s today**, which is why it is not the first step above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
+
+> **`v0.2.0` predates the unsealed-by-omission fix.** The tag above is the newest one that exists, and its `verify` cannot detect a file ADDED to an attested directory — it reports `RESULT: INTACT`, exit 0, with an unattested file present. The fix is `0.3.0`, which is in this repository but **not yet tagged or released**, so there is no install command for it yet and the pinned command above still installs the code with the defect. This note stays until the tag is cut. See [CHANGELOG.md](CHANGELOG.md).
 
 ## 30-second quickstart
 
@@ -92,6 +97,7 @@ honestbench verify
   recomputed root .. fb4b5079613ecff4c353cddf3d0d6bdff0796ca55d6ab34ce8c57e0396960372
   missing .......... 0
   changed .......... 0
+  unsealed ......... 0
   RESULT: INTACT
 
 $ printf ' ' >> results/cert.json          # one trailing space
@@ -101,9 +107,38 @@ honestbench verify
   recomputed root .. 915ce14c0479cfb45db7be45a4fb169ff88cc9dfb45c2abf3c035de7fa3b8111
   missing .......... 0
   changed .......... 1
-     CHANGED  results/cert.json
+  unsealed ......... 0
+     CHANGED   results/cert.json
+  RESULT: TAMPERED OR INCOMPLETE
+
+$ echo '{}' > results/planted.json        # a file the manifest never named
+$ honestbench verify manifest.json .
+honestbench verify
+  committed root ... fb4b5079613ecff4c353cddf3d0d6bdff0796ca55d6ab34ce8c57e0396960372
+  recomputed root .. 0907b3839ad0dd0107a29c17f782ef6eddd07bec29123d272e5d0519cd011a92
+  missing .......... 0
+  changed .......... 1
+  unsealed ......... 1
+     CHANGED   results/cert.json
+     UNSEALED  results/planted.json   (on disk, absent from the manifest)
   RESULT: TAMPERED OR INCOMPLETE
 ```
+
+The third block still reports `changed: 1` because the trailing space from the previous step is
+still there — these commands run in sequence against one tree, and the transcript is what they
+actually print. (An earlier draft of this block showed `changed: 0` and root `4065a343…`, which is
+the state of a tree where the tamper had been undone first. It was spliced from a separate run.
+Two reviewers' worth of irony, in the README of a package about evidence that does not match its
+claim.)
+
+The third block is new in 0.3.0, and until 0.3.0 it did not work. `verify` iterated the manifest's
+own artifact list, so a file the manifest never named was never opened — `RESULT: INTACT`, exit 0,
+recomputed root byte-identical. It caught a byte you **change** and a file you **delete**, and was
+structurally blind to a file you **add**, which is the same shape as the escape this package exists
+to measure. The library call needs the manifest's scope to make that judgement
+(`verify(man, d, include=pred)`); an unscoped `verify(man, d)` still works and now reports
+`omission_checked: False` rather than implying a coverage it does not have. See
+[CHANGELOG.md](CHANGELOG.md).
 
 ## Worked example — measure your own escape rate, from the command line
 
@@ -310,7 +345,7 @@ Full CLI reference, generated from `--help`: [`docs/CLI.md`](docs/CLI.md)
 
 ## The rest of the portfolio
 
-25 artifacts, one idea: **a measurement you cannot check is a press release.** Every tool
+24 artifacts, one idea: **a measurement you cannot check is a press release.** Every tool
 here reports; none of them gates.
 
 **Tools**
@@ -354,7 +389,6 @@ here reports; none of them gates.
 
 | | |
 |---|---|
-| [`negative-results-atlas`](https://huggingface.co/spaces/nickh007/negative-results-atlas) | ten claims we took back |
 | [`tenant-leak-demo`](https://huggingface.co/spaces/nickh007/tenant-leak-demo) | the residency calculator |
 | [`wait-for-visualiser`](https://huggingface.co/spaces/nickh007/wait-for-visualiser) | paste a wait-for graph, see the cycle |
 
@@ -374,3 +408,33 @@ corpus, and the certificate-*issuing* faucet — is covered by filed patents and
 
 **Reading is free. Enforcing is licensed.**
 <!-- /PORTFOLIO -->
+
+<!-- BEGIN VERIFY-IN-TEN-MINUTES (generated by oss/tools/gen_readme_standard.py) -->
+
+## Verify this in ten minutes
+
+### 1. Install the version that exists today
+
+```bash
+pip install "git+https://github.com/nickharris808/honestbench@v0.2.0"
+```
+
+*not on PyPI; the git tag is pinned so a reader installs the exact code this README documents -- NOTE the repo's newest tag is v0.2.0 while this tree is at 0.3.0.*
+
+### 2. Run one command
+
+```bash
+honestbench selftest
+```
+
+Prints a green suite going red once the evidence it checks is deleted.
+
+### 3. Where the numbers come from
+
+Numbers in this README carry paths like `results/data/...`. **Those receipts live in a private research monorepo and you cannot open them** — they are cited so you can see exactly what was measured and where, not because the link resolves. What is public, and what you can check yourself, is: this package's own tests and `--selftest`; the benchmarks, which recompute the headline numbers from published inputs; and the Hugging Face datasets, whose every row names the certificate it came from. If a number here matters to you and none of those covers it, treat it as unverified.
+
+---
+
+Version 0.3.0 in the source tree · Apache-2.0 · cite via `CITATION.cff` in this repository · this block is generated by `oss/tools/gen_readme_standard.py` from a measurement of PyPI, the git tags and this tree, and `--check` fails if anyone edits it by hand.
+
+<!-- END VERIFY-IN-TEN-MINUTES -->

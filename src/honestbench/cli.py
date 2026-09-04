@@ -40,19 +40,70 @@ def _cmd_manifest(a) -> int:
     return 0
 
 
+def _scope_excluding_the_manifest(manifest_path: str, directory: str):
+    """The verify scope: everything under ``directory`` EXCEPT the manifest file itself.
+
+    ``build_manifest(dir)`` is called before the manifest is written, so when the manifest lands
+    inside the directory it attests — which is what the README's own worked example does
+    (``honestbench manifest . --out manifest.json``) — it is by construction absent from its own
+    artifact list. Without this exclusion the newly-added omission check reports the manifest as
+    unsealed and the documented workflow exits 1 on an untouched tree. Found by running that
+    example verbatim after the fix.
+
+    The exclusion is by RESOLVED path, not by name: a file that merely happens to be called
+    ``manifest.json`` is still reported. Returns None (== "everything") when the manifest lives
+    outside the attested directory, which is the cleaner arrangement anyway.
+
+    ``realpath``, not ``abspath``. ``abspath`` does not resolve symlinks, but the ``os.getcwd()``
+    it prepends to a relative argument already is resolved — so the two arguments get resolved
+    inconsistently. On macOS ``/tmp`` is a symlink to ``/private/tmp``, and
+
+        cd /tmp/x && honestbench manifest . --out manifest.json
+        honestbench verify /tmp/x/manifest.json .
+
+    compared ``/tmp/x/manifest.json`` against ``/private/tmp/x``, found no common prefix, excluded
+    nothing, and reported the manifest as unsealed on a completely untouched tree. Found by an
+    adversarial review of this very fix.
+
+    ``commonpath`` raises ``ValueError`` for paths that share no root at all (different drives on
+    Windows, or one relative and one absolute). That means "the manifest is not inside the
+    directory", which is exactly the None case — it must not become a traceback.
+    """
+    d = os.path.realpath(directory)
+    m = os.path.realpath(manifest_path)
+    try:
+        inside = os.path.commonpath([m, d]) == d
+    except ValueError:
+        return None
+    if not inside:
+        return None
+    self_rel = os.path.relpath(m, d).replace(os.sep, "/")
+    return lambda rel: rel != self_rel
+
+
 def _cmd_verify(a) -> int:
     with open(a.manifest, encoding="utf-8") as fh:
         man = json.load(fh)
-    rep = verify(man, a.directory)
+    # `include=None` == "everything under the directory", which is exactly the scope
+    # `_cmd_manifest` builds with (`build_manifest(a.directory)`). Passing it explicitly is what
+    # turns the omission check on: without it `verify` cannot know whether a file that is not in
+    # the manifest is out-of-scope or newly added, so it declines to guess. Before 2026-08-01 this
+    # call omitted the argument and `honestbench verify` printed INTACT, exit 0, for a directory
+    # with an unattested file sitting in it.
+    rep = verify(man, a.directory, include=_scope_excluding_the_manifest(a.manifest, a.directory))
     print("honestbench verify")
     print(f"  committed root ... {rep['committed_root']}")
     print(f"  recomputed root .. {rep['recomputed_root']}")
     print(f"  missing .......... {len(rep['missing'])}")
     print(f"  changed .......... {len(rep['changed'])}")
+    print(f"  unsealed ......... {len(rep['unsealed'])}"
+          f"{'' if rep['omission_checked'] else '   (NOT CHECKED)'}")
     for p in rep["missing"][:20]:
-        print(f"     MISSING  {p}")
+        print(f"     MISSING   {p}")
     for p in rep["changed"][:20]:
-        print(f"     CHANGED  {p}")
+        print(f"     CHANGED   {p}")
+    for p in rep["unsealed"][:20]:
+        print(f"     UNSEALED  {p}   (on disk, absent from the manifest)")
     print(f"  RESULT: {'INTACT' if rep['ok'] else 'TAMPERED OR INCOMPLETE'}")
     return 0 if rep["ok"] else 1
 
