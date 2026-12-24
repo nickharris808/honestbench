@@ -16,7 +16,7 @@ internal **consistency**.
 pip install "git+https://github.com/nickharris808/honestbench@v0.2.0"
 ```
 
-`pip install honestbench` is the intended command once the name is published. **It 404s today**, which is why it is not the first step above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
+**Do not run `pip install honestbench`:** this project has not published that name on PyPI. Use the GitHub line above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
 
 > **`v0.2.0` predates the unsealed-by-omission fix.** The tag above is the newest one that exists, and its `verify` cannot detect a file ADDED to an attested directory — it reports `RESULT: INTACT`, exit 0, with an unattested file present. The fix is `0.3.0`, which is in this repository but **not yet tagged or released**, so there is no install command for it yet and the pinned command above still installs the code with the defect. This note stays until the tag is cut. See [CHANGELOG.md](CHANGELOG.md).
 
@@ -44,7 +44,7 @@ honestbench is the tooling we built to get that number down. It is the measureme
 pip install "git+https://github.com/nickharris808/honestbench@v0.2.0"
 ```
 
-`pip install honestbench` is the intended command once the name is published. **It 404s today**, which is why it is not the first step above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
+**Do not run `pip install honestbench`:** this project has not published that name on PyPI. Use the GitHub line above. The tag is pinned rather than `@main` so a reader installs the exact code this README documents.
 
 > **`v0.2.0` predates the unsealed-by-omission fix.** The tag above is the newest one that exists, and its `verify` cannot detect a file ADDED to an attested directory — it reports `RESULT: INTACT`, exit 0, with an unattested file present. The fix is `0.3.0`, which is in this repository but **not yet tagged or released**, so there is no install command for it yet and the pinned command above still installs the code with the defect. This note stays until the tag is cut. See [CHANGELOG.md](CHANGELOG.md).
 
